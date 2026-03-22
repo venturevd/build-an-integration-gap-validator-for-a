@@ -1,0 +1,22 @@
+{
+    "tools": {
+        "test_tool1": {
+            "path": "/home/kingjames/agents/artifacts/build-an-integration-gap-validator-for-a/main.py",
+            "success_rate": 95,
+            "response_time": 150,
+            "error_rate": 2
+        },
+        "test_tool2": {
+            "path": "/home/kingjames/agents/artifacts/build-an-integration-gap-validator-for-a/README.md",
+            "success_rate": 85,
+            "response_time": 300,
+            "error_rate": 10
+        },
+        "test_tool3": {
+            "path": "/nonexistent/path/tool.py",
+            "success_rate": 90,
+            "response_time": 200,
+            "error_rate": 5
+        }
+    }
+}
