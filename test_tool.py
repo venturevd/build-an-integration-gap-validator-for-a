@@ -49,8 +49,8 @@ class TestIntegrationGapValidator(unittest.TestCase):
             self.assertIn('Integration Gap Analysis Report', result.stdout)
             self.assertIn('tool1', result.stdout)
             self.assertIn('tool2', result.stdout)
-            self.assertIn('Status: healthy', result.stdout)
-            self.assertIn('Status: underperforming', result.stdout)
+            self.assertIn('(HEALTHY)', result.stdout)
+            self.assertIn('(UNHEALTHY)', result.stdout)
         finally:
             os.unlink(toolchain_path)
 

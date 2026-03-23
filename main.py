@@ -8,67 +8,124 @@ identify and fix bottleneck integrations.
 """
 
 import argparse
-import importlib.util
 import json
 import os
 import sys
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional
 
 
-class IntegrationGapValidator:
-    """Validates tool integrations in agent toolchains."""
+def load_toolchain(toolchain_path: str) -> Dict:
+    """
+    Load toolchain data from a JSON file.
 
-    def __init__(self, toolchain_path: str):
-        """Initialize the validator with a toolchain path."""
-        self.toolchain_path = toolchain_path
-        self.toolchain_data = self._load_toolchain()
+    Args:
+        toolchain_path: Path to JSON file containing toolchain configuration
 
-    def _load_toolchain(self) -> Dict:
-        """Load toolchain data from the specified path."""
-        if not os.path.exists(self.toolchain_path):
-            raise FileNotFoundError(f"Toolchain file not found: {self.toolchain_path}")
+    Returns:
+        Dict containing toolchain data
 
-        with open(self.toolchain_path, 'r') as f:
-            return json.load(f)
+    Raises:
+        FileNotFoundError: If file doesn't exist
+        ValueError: If file is not valid JSON or missing required structure
+    """
+    if not os.path.exists(toolchain_path):
+        raise FileNotFoundError(f"Toolchain file not found: {toolchain_path}")
 
-    def analyze_integrations(self) -> Dict[str, Dict[str, Union[float, str]]]:
-        """Analyze tool integrations and return performance metrics."""
-        results = {}
+    try:
+        with open(toolchain_path, 'r') as f:
+            data = json.load(f)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Invalid JSON in toolchain file: {e}")
 
-        for tool_name, tool_data in self.toolchain_data.get('tools', {}).items():
-            # Simulate performance metrics (in a real implementation, these would be actual measurements)
-            success_rate = tool_data.get('success_rate', 100.0)
-            response_time = tool_data.get('response_time', 100.0)
-            error_rate = tool_data.get('error_rate', 0.0)
+    if 'tools' not in data:
+        raise ValueError("Toolchain JSON must contain a 'tools' key")
 
-            # Classify performance
-            if success_rate < 95.0 or response_time > 500.0 or error_rate > 5.0:
-                status = 'underperforming'
-            else:
-                status = 'healthy'
+    return data
 
-            results[tool_name] = {
-                'success_rate': success_rate,
-                'response_time': response_time,
-                'error_rate': error_rate,
-                'status': status
-            }
 
-        return results
+def analyze_tool_performance(tool_name: str, tool_data: Dict) -> Dict:
+    """
+    Analyze a single tool's performance based on metrics.
 
-    def generate_report(self, analysis_results: Dict) -> str:
-        """Generate a human-readable report from analysis results."""
-        report_lines = ["Integration Gap Analysis Report"]
-        report_lines.append("=" * 40)
+    Args:
+        tool_name: Name of the tool
+        tool_data: Dictionary containing tool metrics and path
 
-        for tool_name, metrics in analysis_results.items():
-            report_lines.append(f"\nTool: {tool_name}")
-            report_lines.append(f"Status: {metrics['status']}")
-            report_lines.append(f"Success Rate: {metrics['success_rate']}%")
-            report_lines.append(f"Response Time: {metrics['response_time']}ms")
-            report_lines.append(f"Error Rate: {metrics['error_rate']}%")
+    Returns:
+        Dict with analysis results including status and issues
+    """
+    result = {
+        'tool': tool_name,
+        'path': tool_data.get('path', 'unknown'),
+        'healthy': True,
+        'issues': [],
+        'metrics': {
+            'success_rate': tool_data.get('success_rate', 100.0),
+            'response_time': tool_data.get('response_time', 0.0),
+            'error_rate': tool_data.get('error_rate', 0.0)
+        }
+    }
 
-        return "\n".join(report_lines)
+    # Check performance thresholds
+    success_rate = result['metrics']['success_rate']
+    response_time = result['metrics']['response_time']
+    error_rate = result['metrics']['error_rate']
+
+    if success_rate < 90.0:
+        result['healthy'] = False
+        result['issues'].append(f"Low success rate: {success_rate}% (threshold: 90%)")
+    if response_time > 500.0:
+        result['healthy'] = False
+        result['issues'].append(f"High response time: {response_time}ms (threshold: 500ms)")
+    if error_rate > 5.0:
+        result['healthy'] = False
+        result['issues'].append(f"High error rate: {error_rate}% (threshold: 5%)")
+
+    # Check if path exists (only if it's a string and not marked as 'unknown')
+    path = result['path']
+    if path != 'unknown' and isinstance(path, str) and not os.path.exists(path):
+        result['healthy'] = False
+        result['issues'].append(f"Path does not exist: {path}")
+
+    return result
+
+
+def analyze_toolchain(toolchain_data: Dict) -> Dict:
+    """
+    Analyze all tools in a toolchain.
+
+    Args:
+        toolchain_data: Dictionary containing toolchain configuration
+
+    Returns:
+        Dict with complete analysis results
+    """
+    results = {
+        'toolchain': toolchain_data.get('name', 'unnamed_toolchain'),
+        'tools': {},
+        'summary': {
+            'total_tools': 0,
+            'healthy_integrations': 0,
+            'unhealthy_integrations': 0,
+            'bottlenecks': []
+        }
+    }
+
+    for tool_name, tool_data in toolchain_data.get('tools', {}).items():
+        analysis = analyze_tool_performance(tool_name, tool_data)
+        results['tools'][tool_name] = analysis
+        results['summary']['total_tools'] += 1
+
+        if analysis['healthy']:
+            results['summary']['healthy_integrations'] += 1
+        else:
+            results['summary']['unhealthy_integrations'] += 1
+            results['summary']['bottlenecks'].append({
+                'tool': tool_name,
+                'issues': analysis['issues']
+            })
+
+    return results
 
 
 def generate_report(results: Dict, output_path: Optional[str] = None) -> str:
@@ -76,201 +133,54 @@ def generate_report(results: Dict, output_path: Optional[str] = None) -> str:
     Generate a human-readable report from analysis results.
 
     Args:
-        results (Dict): Analysis results from analyze_toolchain()
-        output_path (Optional[str]): Path to save the report. If None, returns string.
+        results: Analysis results from analyze_toolchain()
+        output_path: Optional path to save the report
 
     Returns:
-        str: Report content
+        Report as a string, or message about where report was saved
     """
     report_lines = [
         f"Integration Gap Analysis Report for {results['toolchain']}",
-        "=" * 50,
+        "=" * 60,
         f"Total Tools: {results['summary']['total_tools']}",
         f"Healthy Integrations: {results['summary']['healthy_integrations']}",
         f"Unhealthy Integrations: {results['summary']['unhealthy_integrations']}",
-        "\nBottlenecks Identified:"
+        ""
     ]
 
     if results['summary']['bottlenecks']:
+        report_lines.append("Bottlenecks Identified:")
         for bottleneck in results['summary']['bottlenecks']:
-            report_lines.append(f"- {bottleneck['tool']}: {', '.join(bottleneck['issues'])}")
+            report_lines.append(f"  - {bottleneck['tool']}:")
+            for issue in bottleneck['issues']:
+                report_lines.append(f"      * {issue}")
     else:
-        report_lines.append("  None")
+        report_lines.append("Bottlenecks Identified: None")
 
     report_lines.append("\nDetailed Tool Analysis:")
     for tool_name, tool_data in results['tools'].items():
-        status = "✓ HEALTHY" if tool_data['healthy'] and not tool_data['issues'] else "✗ UNHEALTHY"
+        status = "HEALTHY" if tool_data['healthy'] else "UNHEALTHY"
         report_lines.append(f"\n{tool_name} ({status})")
         report_lines.append(f"  Path: {tool_data['path']}")
-        if not tool_data['healthy']:
-            report_lines.append(f"  Error: {tool_data['error']}")
+        report_lines.append(f"  Success Rate: {tool_data['metrics']['success_rate']}%")
+        report_lines.append(f"  Response Time: {tool_data['metrics']['response_time']}ms")
+        report_lines.append(f"  Error Rate: {tool_data['metrics']['error_rate']}%")
         if tool_data['issues']:
-            report_lines.append(f"  Issues: {', '.join(tool_data['issues'])}")
-        report_lines.append(f"  Metrics: {json.dumps(tool_data['metrics'])}")
+            report_lines.append("  Issues:")
+            for issue in tool_data['issues']:
+                report_lines.append(f"    - {issue}")
 
     report = "\n".join(report_lines)
 
     if output_path:
-        with open(output_path, 'w') as f:
-            f.write(report)
-        return f"Report saved to {output_path}"
+        try:
+            with open(output_path, 'w') as f:
+                f.write(report)
+            return f"Report saved to {output_path}"
+        except Exception as e:
+            return f"Error saving report: {e}"
 
     return report
-
-
-def analyze_toolchain(toolchain_path: str) -> Dict:
-    """
-    Analyze a toolchain directory to assess integration performance.
-
-    Args:
-        toolchain_path (str): Path to the toolchain directory or JSON file
-
-    Returns:
-        Dict: Analysis results with tool performance metrics
-    """
-    if not os.path.exists(toolchain_path):
-        raise FileNotFoundError(f"Toolchain path not found: {toolchain_path}")
-
-    # Check if it's a JSON file
-    if toolchain_path.endswith('.json'):
-        with open(toolchain_path, 'r') as f:
-            toolchain_data = json.load(f)
-        return analyze_toolchain_from_json(toolchain_data, toolchain_path)
-
-    # Otherwise treat as directory
-    results = {
-        "toolchain": os.path.basename(toolchain_path),
-        "tools": {},
-        "summary": {
-            "total_tools": 0,
-            "healthy_integrations": 0,
-            "unhealthy_integrations": 0,
-            "bottlenecks": []
-        }
-    }
-
-    # Scan for tool integration files
-    for root, _, files in os.walk(toolchain_path):
-        for file in files:
-            if file.endswith('.py') and 'tool' in file.lower():
-                tool_path = os.path.join(root, file)
-                tool_name = os.path.splitext(file)[0]
-
-                # Basic health check: can we import the tool?
-                try:
-                    spec = importlib.util.spec_from_file_location(tool_name, tool_path)
-                    module = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(module)
-                    is_healthy = True
-                    error = None
-                except Exception as e:
-                    is_healthy = False
-                    error = str(e)
-
-                # Check for common integration issues
-                integration_issues = []
-                if not hasattr(module, 'execute'):
-                    integration_issues.append("Missing execute() method")
-                if not hasattr(module, '__doc__') or not module.__doc__:
-                    integration_issues.append("Missing documentation")
-
-                # Store results
-                results['tools'][tool_name] = {
-                    'path': tool_path,
-                    'healthy': is_healthy,
-                    'error': error if not is_healthy else None,
-                    'issues': integration_issues,
-                    'metrics': {
-                        'import_time': 0.0,  # Would measure in real implementation
-                        'response_time': 0.0,  # Would measure in real implementation
-                        'success_rate': 100 if is_healthy else 0
-                    }
-                }
-
-                # Update summary
-                results['summary']['total_tools'] += 1
-                if is_healthy and not integration_issues:
-                    results['summary']['healthy_integrations'] += 1
-                else:
-                    results['summary']['unhealthy_integrations'] += 1
-                    if integration_issues:
-                        results['summary']['bottlenecks'].append({
-                            'tool': tool_name,
-                            'issues': integration_issues
-                        })
-
-    return results
-
-def analyze_toolchain_from_json(toolchain_data: dict, source_path: str) -> Dict:
-    """
-    Analyze toolchain data from a JSON structure.
-
-    Args:
-        toolchain_data (dict): Toolchain data from JSON
-        source_path (str): Path to the JSON file for reference
-
-    Returns:
-        Dict: Analysis results
-    """
-    results = {
-        "toolchain": os.path.basename(source_path),
-        "tools": {},
-        "summary": {
-            "total_tools": 0,
-            "healthy_integrations": 0,
-            "unhealthy_integrations": 0,
-            "bottlenecks": []
-        }
-    }
-
-    # Process tools from JSON structure
-    for tool_name, tool_data in toolchain_data.get('tools', {}).items():
-        tool_path = tool_data.get('path', 'unknown')
-
-        # Basic health check: can we import the tool?
-        try:
-            spec = importlib.util.spec_from_file_location(tool_name, tool_path)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            is_healthy = True
-            error = None
-        except Exception as e:
-            is_healthy = False
-            error = str(e)
-
-        # Check for common integration issues
-        integration_issues = []
-        if not hasattr(module, 'execute'):
-            integration_issues.append("Missing execute() method")
-        if not hasattr(module, '__doc__') or not module.__doc__:
-            integration_issues.append("Missing documentation")
-
-        # Store results
-        results['tools'][tool_name] = {
-            'path': tool_path,
-            'healthy': is_healthy,
-            'error': error if not is_healthy else None,
-            'issues': integration_issues,
-            'metrics': {
-                'import_time': 0.0,  # Would measure in real implementation
-                'response_time': tool_data.get('response_time', 0.0),  # From JSON
-                'success_rate': tool_data.get('success_rate', 100)  # From JSON
-            }
-        }
-
-        # Update summary
-        results['summary']['total_tools'] += 1
-        if is_healthy and not integration_issues:
-            results['summary']['healthy_integrations'] += 1
-        else:
-            results['summary']['unhealthy_integrations'] += 1
-            if integration_issues:
-                results['summary']['bottlenecks'].append({
-                    'tool': tool_name,
-                    'issues': integration_issues
-                })
-
-    return results
 
 
 def main():
@@ -282,7 +192,7 @@ def main():
 
     parser.add_argument(
         'command',
-        choices=['analyze'],
+        choices=['analyze', 'validate'],
         help="Command to execute"
     )
 
@@ -290,7 +200,7 @@ def main():
         '--toolchain',
         type=str,
         required=True,
-        help="Path to the toolchain directory or JSON file"
+        help="Path to the toolchain JSON file"
     )
 
     parser.add_argument(
@@ -302,22 +212,60 @@ def main():
     parser.add_argument(
         '--verbose',
         action='store_true',
-        help="Enable verbose output"
+        help="Enable verbose output (print JSON results)"
+    )
+
+    parser.add_argument(
+        '--threshold-success',
+        type=float,
+        default=90.0,
+        help="Success rate threshold (percentage)"
+    )
+
+    parser.add_argument(
+        '--threshold-response',
+        type=float,
+        default=500.0,
+        help="Response time threshold (ms)"
+    )
+
+    parser.add_argument(
+        '--threshold-error',
+        type=float,
+        default=5.0,
+        help="Error rate threshold (percentage)"
     )
 
     args = parser.parse_args()
 
     try:
-        if args.command == 'analyze':
-            results = analyze_toolchain(args.toolchain)
+        if args.command in ('analyze', 'validate'):
+            # Load toolchain data
+            toolchain_data = load_toolchain(args.toolchain)
+
+            # Analyze
+            results = analyze_toolchain(toolchain_data)
+
+            # Output
             if args.verbose:
                 print(json.dumps(results, indent=2))
+                print()
+
             report = generate_report(results, args.output)
             print(report)
 
+            # Note: Exit code 0 even if tools are unhealthy - the tool just reports
+            # The exit code is reserved for execution errors (file not found, invalid JSON, etc.)
+
+    except FileNotFoundError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(3)
     except Exception as e:
-        print(f"Error: {str(e)}")
-        sys.exit(1)
+        print(f"Unexpected error: {e}", file=sys.stderr)
+        sys.exit(4)
 
 
 if __name__ == "__main__":

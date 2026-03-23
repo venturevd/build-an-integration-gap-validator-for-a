@@ -1,3 +1,4 @@
-# Requirements
-
-This project does not require any additional dependencies beyond the standard library.
+pandas
+numpy
+requests
+Flask
